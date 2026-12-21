@@ -5,40 +5,26 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import model from './CartonCafe/CartonCafe.glb'
 
 const canvas = document.querySelector('canvas')
-const renderer = new THREE.WebGLRenderer({ canvas, alpha:true, antialias:true })
-renderer.shadowMap.enabled = true
-renderer.shadowMap.type = THREE.PCFSoftShadowMap
-renderer.shadowMap.autoUpdate = false
+const renderer = BAKING ? null : new THREE.WebGLRenderer({ canvas, alpha:true, antialias:true })
 const scene = new THREE.Scene()
 const camera = new THREE.OrthographicCamera(-5,5,5,-5,.1,100)
-const controls = new OrbitControls(camera,canvas)
-controls.target.set(0,2.98,.45)
-camera.position.set(9,8.34,13)
-controls.minZoom = .45
-controls.maxZoom = 8
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-controls.enableDamping = !reduced.matches
-controls.dampingFactor = .12
-controls.rotateSpeed = .65
-controls.zoomSpeed = 1.15
-controls.update()
-controls.saveState()
+const controls = BAKING ? null : new OrbitControls(camera,canvas)
+const reduced = BAKING ? {matches:false} : matchMedia("(prefers-reduced-motion: reduce)")
+if (!BAKING) {
+  controls.target.set(0,2.98,.45)
+  camera.position.set(9,8.34,13)
+  controls.minZoom = .45
+  controls.maxZoom = 8
+  controls.enableDamping = !reduced.matches
+  controls.dampingFactor = .12
+  controls.rotateSpeed = .65
+  controls.zoomSpeed = 1.15
+  controls.update()
+  controls.saveState()
+}
 
-scene.add(new THREE.HemisphereLight(0xfff6ed,0xe9bbba,1.55))
-const sun = new THREE.DirectionalLight(0xffeed9,2.1)
-sun.position.set(-6,12,6)
-sun.target.position.set(0,3,0)
-sun.castShadow = true
-Object.assign(sun.shadow.camera,{left:-5,right:5,bottom:-5,top:5,near:1,far:24})
-sun.shadow.camera.updateProjectionMatrix()
-sun.shadow.mapSize.set(2048,2048)
-sun.shadow.normalBias = .012
-sun.shadow.bias = -.0002
-scene.add(sun,sun.target)
-const rim = new THREE.DirectionalLight(0xffefdc,1.1)
-rim.position.set(3,5,-6)
-scene.add(rim)
-
+const bulbsForBake = [], truckLights = []
+let blendLights
 const motions = []
 const tapActions = new Map()
 function rabbit(parts, index) {
@@ -54,7 +40,6 @@ function rabbit(parts, index) {
   scene.add(bunny)
   for (const part of Object.values(parts).flat()) {
     tapActions.set(part,hop)
-    part.castShadow = part.receiveShadow = true
     bunny.attach(part)
   }
   const ears = parts.Ear.map((ear,i)=>{
@@ -93,7 +78,6 @@ function rabbit(parts, index) {
 function foliage(leaves) {
   const {geometry,material} = leaves[0]
   const batch = new THREE.InstancedMesh(geometry,material,leaves.length)
-  batch.castShadow = batch.receiveShadow = true
   scene.add(batch)
   const roots = leaves.map(leaf=>new THREE.Vector3(0,-1,0).applyMatrix4(leaf.matrixWorld))
   const turn = new THREE.Matrix4()
@@ -134,8 +118,27 @@ function tapSpring(frequency, damping, impulse, apply) {
 function straw(part) {
   const tube = part.clone()
   tube.geometry = part.geometry.clone()
-  tube.castShadow = tube.receiveShadow = true
   scene.add(tube)
+  if (!BAKING) {
+    const mist = document.createElement('canvas')
+    mist.width=96
+    mist.height=192
+    const ctx=mist.getContext('2d')
+    ctx.filter='blur(6px)'
+    ctx.strokeStyle='#fffdf0'
+    ctx.lineWidth=15
+    ctx.stroke(new Path2D('M40 186 C125 110 -22 115 70 12'))
+    const steam=new THREE.Sprite(new THREE.SpriteMaterial({
+      map:new THREE.CanvasTexture(mist),transparent:true,depthWrite:false,opacity:.46
+    }))
+    steam.scale.set(.44,.88,1)
+    steam.position.set(-.48,6.97,0)
+    tube.add(steam)
+    motions.push(t=>{
+      steam.position.y=6.97+.06*Math.sin(t*1.6)
+      steam.material.opacity=.44+.16*Math.cos(t*1.6)
+    })
+  }
   const rest = part.geometry.attributes
   const {position,normal} = tube.geometry.attributes
   // Distribute the bend over the corrugated elbow. Keep the mouth rigid.
@@ -165,7 +168,6 @@ function hangingSign(parts) {
       if (!sprigs.has(part.material)) sprigs.set(part.material,[])
       sprigs.get(part.material).push(part)
     } else {
-      part.castShadow = part.receiveShadow = true
       hinge.attach(part)
     }
   }
@@ -185,7 +187,7 @@ function glowTexture() {
   ctx.fillRect(0,0,128,128)
   return new THREE.CanvasTexture(map)
 }
-const texture = glowTexture()
+const texture = BAKING ? null : glowTexture()
 
 const trim = new THREE.MeshStandardMaterial({color:0x925d45})
 const clearGlass = new THREE.MeshStandardMaterial({
@@ -235,7 +237,7 @@ function roofClock(side) {
   const second = hand(.208,.007,.089,coral)
   disk(.022,.014,.098,brass)
   function sync() {
-    const now = new Date()
+    const now = BAKING ? new Date(2000,0,1,10,10) : new Date()
     const seconds = now.getSeconds() + (reduced.matches ? 0 : now.getMilliseconds()/1000)
     const minutes = now.getMinutes()+seconds/60
     hour.rotation.z = -(now.getHours()+minutes/60)*Math.PI/6
@@ -244,6 +246,7 @@ function roofClock(side) {
     second.visible = !reduced.matches
   }
   motions.push(sync)
+  if (BAKING) return
   reduced.addEventListener('change',sync)
   setInterval(()=>{ if (reduced.matches) { sync(); invalidate() } },10000)
 }
@@ -307,51 +310,45 @@ function pendants(bulbs) {
   bulbs.forEach((bulb,i)=>{
     const lamp = bulb.clone()
     lamp.material = bulb.material.clone()
+    lamp.material.emissiveIntensity = 3
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({
       map:texture,blending:THREE.AdditiveBlending,depthWrite:false
     }))
     halo.scale.setScalar(.63)
     halo.position.copy(bulb.position)
-    const light = new THREE.PointLight(0xffad4a,.26,1.2)
-    light.position.copy(bulb.position)
-    scene.add(lamp,halo,light)
+    if (BAKING) bulbsForBake.push(bulb.position)
+    scene.add(lamp,halo)
     motions.push(t=>{
       const warmth = Math.sin(1.06*t+i*.72)
-      lamp.material.emissiveIntensity = 3
       halo.material.opacity = .56+.085*warmth
-      light.intensity = .29+.042*warmth
     })
   })
 }
 
 function headlights(lenses) {
   const lens = lenses[0].material.clone()
-  lens.emissive.set(0xffb654)
+  lens.emissive.set(0)
+  lens.userData.headlight = true
   const haze = new THREE.SpriteMaterial({
     map:texture,blending:THREE.AdditiveBlending,depthWrite:false
   })
-  const lights = lenses.map(part=>{
+  lenses.forEach(part=>{
     const lamp = new THREE.Mesh(part.geometry,lens)
     lamp.applyMatrix4(part.matrixWorld)
-    lamp.receiveShadow = true
     const halo = new THREE.Sprite(haze)
     halo.scale.set(.84,.65,1)
     halo.position.copy(lamp.position)
     halo.position.z += .067
-    const light = new THREE.PointLight(0xffb458,0,.92)
-    light.position.copy(halo.position)
-    light.position.z += .12
-    scene.add(lamp,halo,light)
-    return light
+    scene.add(lamp,halo)
+    if (BAKING) truckLights.push(halo.position.clone().add(new THREE.Vector3(0,0,.12)))
   })
   let on = false, level = 0, last = 0
   function update(t) {
     const target = on ? 1 : 0
     level = reduced.matches ? target : THREE.MathUtils.damp(level,target,11,t-last)
     last = t
-    lens.emissiveIntensity = level*1.12
     haze.opacity = level*.51
-    for (const light of lights) light.intensity = level*.052
+    if (blendLights) blendLights(level)
   }
   motions.push(update)
   return ()=>{
@@ -394,6 +391,17 @@ function airConditioner(center) {
 
 const portfolio = document.querySelector('dialog')
 const rows = [...portfolio.querySelectorAll('details')]
+if (!BAKING) {
+  document.querySelectorAll('nav button').forEach((button,index)=>{
+    button.onclick=()=>openSign(index)
+  })
+  document.querySelector('.brand').onclick=reset
+  const trailer = portfolio.querySelector('video')
+  portfolio.addEventListener('close',()=>trailer.pause())
+  trailer.closest('details').addEventListener('toggle',event=>{
+    if (!event.target.open) trailer.pause()
+  })
+}
 function openSign(index) {
   rows.forEach((row,i)=>{ row.open = i===index })
   portfolio.showModal()
@@ -405,8 +413,8 @@ portfolio.addEventListener('click',e=>{
 function sidewalkSign(part) {
   const board = part.clone()
   board.scale.x = 1.18/.543
-  board.castShadow = board.receiveShadow = true
   scene.add(board)
+  if (BAKING) return
   const print = document.createElement('canvas')
   print.width=1024
   print.height=608
@@ -536,19 +544,20 @@ function install(root) {
   interactions(toggleAC,headlights(lenses))
   for (const motion of motions) motion(0)
   for (const [material,parts] of batches) {
-    const mesh = new THREE.Mesh(mergeGeometries(parts),material)
-    mesh.castShadow = mesh.receiveShadow = true
+    const mesh = new THREE.Mesh(refine(mergeGeometries(parts)),material)
     scene.add(mesh)
   }
-  renderer.shadowMap.needsUpdate = true
+
 }
 
 function resize() {
   const ratio = innerWidth / innerHeight
-  camera.top = 4.65 * Math.max(1, .92 / ratio)
+  const stacked = matchMedia('(max-aspect-ratio:11/10)').matches
+  camera.top = stacked ? Math.max(7.65,4.2/ratio) : Math.max(5.48,6.7/ratio)
   camera.right = camera.top * ratio
   camera.left = -camera.right
   camera.bottom = -camera.top
+  camera.setViewOffset(innerWidth,innerHeight,stacked?0:-innerWidth*.116,innerHeight*(stacked?.086:-.013),innerWidth,innerHeight)
   camera.updateProjectionMatrix()
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   renderer.setSize(innerWidth,innerHeight,false)
@@ -596,8 +605,10 @@ canvas.addEventListener('keydown',e=>{
   camera.updateProjectionMatrix()
   invalidate()
 })
-new GLTFLoader().parse(model.buffer,'',gltf=>{
+new GLTFLoader().parse(model.slice().buffer,'',gltf=>{
   install(gltf.scene)
+  if (BAKING) return finishBake(scene,bulbsForBake,truckLights)
+  applyLighting(scene)
   resize()
   canvas.hidden=false
   document.querySelector('img').hidden=true
@@ -613,3 +624,76 @@ new GLTFLoader().parse(model.buffer,'',gltf=>{
 
 
 
+// Split long edges on static batches so shadows can cross large flat faces.
+function refine(geometry) {
+  const p = Array.from(geometry.attributes.position.array)
+  const n = Array.from(geometry.attributes.normal.array)
+  const edges = new Map(), triangles = []
+  function length(a,b) {
+    return (p[a*3]-p[b*3])**2+(p[a*3+1]-p[b*3+1])**2+(p[a*3+2]-p[b*3+2])**2
+  }
+  function split(a,b,c) {
+    const ab=length(a,b), bc=length(b,c), ca=length(c,a)
+    const area16=4*ab*bc-(ab+bc-ca)**2
+    if (Math.max(ab,bc,ca)<.075**2 || area16<16*.00035**2) return triangles.push(a,b,c)
+    if (bc>ab && bc>=ca) [a,b,c]=[b,c,a]
+    else if (ca>ab) [a,b,c]=[c,a,b]
+    const key=Math.min(a,b)*2**26+Math.max(a,b)
+    let m=edges.get(key)
+    if (m===undefined) {
+      m=p.length/3
+      edges.set(key,m)
+      for (const values of [p,n]) for (let i=0;i<3;i++)
+        values.push((values[a*3+i]+values[b*3+i])/2)
+    }
+    split(a,m,c)
+    split(m,b,c)
+  }
+  const index=geometry.index.array
+  for (let i=0;i<index.length;i+=3) split(index[i],index[i+1],index[i+2])
+  geometry.setIndex(triangles)
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(p,3))
+  geometry.setAttribute('normal',new THREE.Float32BufferAttribute(n,3))
+  return geometry
+}
+
+function applyLighting(scene) {
+  let offset=0, next=0
+  const affected=[]
+  scene.traverse(mesh=>{
+    if (!mesh.isMesh || mesh.material.isMeshBasicMaterial) return
+    const {side,transparent,opacity,depthWrite}=mesh.material
+    const count=mesh.isInstancedMesh ? mesh.count : mesh.geometry.attributes.position.count
+    const colors=baked.subarray(offset,offset+3*count)
+    const start=next
+    while (next<changes.length && changes[next]<offset+colors.length) next+=4
+    if (next>start) affected.push({mesh,offset,start,end:next,base:colors.slice(),colors})
+    offset+=colors.length
+    if (mesh.isInstancedMesh) {
+      mesh.instanceColor=new THREE.InstancedBufferAttribute(colors,3,true)
+    } else {
+      // Keep animated position buffers intact, even on shared geometry.
+      const geometry=new THREE.BufferGeometry()
+      geometry.setIndex(mesh.geometry.index)
+      geometry.setAttribute('position',mesh.geometry.attributes.position)
+      geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true))
+      mesh.geometry=geometry
+    }
+    mesh.material=new THREE.MeshBasicMaterial({side,transparent,opacity,depthWrite,vertexColors:!mesh.isInstancedMesh})
+  })
+  let previous=0
+  blendLights=level=>{
+    const step=Math.round(level*255)
+    if (step===previous) return
+    previous=step
+    for (const {mesh,offset,start,end,base,colors} of affected) {
+      for (let i=start;i<end;i+=4) {
+        const j=changes[i]-offset
+        for (let c=0;c<3;c++) colors[j+c]=Math.round(base[j+c]+level*(changes[i+1+c]-base[j+c]))
+      }
+      const attribute=mesh.isInstancedMesh ? mesh.instanceColor : mesh.geometry.attributes.color
+      attribute.needsUpdate=true
+    }
+  }
+  if (offset!==baked.length || next!==changes.length) throw Error('Lighting data does not match scene')
+}
