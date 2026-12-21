@@ -1,0 +1,1 @@
+{"private":true,"scripts":{"build":"node bake.mjs"},"devDependencies":{"three":"0.160.1","esbuild":"0.28.2","three-mesh-bvh":"0.7.6"}}
