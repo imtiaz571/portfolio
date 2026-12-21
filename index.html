@@ -6,12 +6,22 @@
 <title>Imtiaz · Carton Café</title>
 <meta name="description" content="Explore Imtiaz’s 3D miniature café.">
 <link rel="icon" href="data:,">
+<link rel="preload" href="assets/caprasimo-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/nunito-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script defer src="cafe.bundle.js"></script>
 </head>
 <body>
 <main>
-<img src="CartonCafe/hero.png" alt="Carton Café miniature">
+<div class="opening" role="status">
+  <svg viewBox="0 0 80 84" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <g class="steam"><path d="M25 24c6-7-6-9 0-16"/><path d="M38 24c6-7-6-9 0-16"/><path d="M51 24c6-7-6-9 0-16"/></g>
+    <path d="M61 39h6a9 9 0 0 1 0 18h-8M13 33h48v16a24 21 0 0 1-48 0ZM8 76h58"/>
+    <path fill="var(--accent)" stroke="none" d="M37 59 28 50a5.5 5.5 0 0 1 9-6 5.5 5.5 0 0 1 9 6Z"/>
+  </svg>
+  Brewing the café…
+</div>
+<img src="assets/cafe-preview.png" fetchpriority="high" width="960" height="960" alt="Carton Café miniature">
 <canvas hidden tabindex="0" aria-label="Carton Café. Press Enter to open the portfolio sign. Drag to orbit, scroll or pinch to zoom. Use arrow keys to rotate, plus or minus to zoom and Home to reset."></canvas>
 <header>
   <button class="brand" aria-label="Imtiaz, reset view">
