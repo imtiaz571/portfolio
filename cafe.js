@@ -646,7 +646,7 @@ function fly(dt) {
     controls.enabled = true
   }
 }
-const reset = ()=>topic() ? leave() : go()
+function reset() { topic() ? leave() : go() }
 
 function draw() {
   renderer.render(scene,camera)
