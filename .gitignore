@@ -3,3 +3,5 @@
 *.zip
 node_modules/
 /public/
+CartonCafe/build.py
+CartonCafe/verify.py
