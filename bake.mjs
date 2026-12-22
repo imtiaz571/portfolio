@@ -3,6 +3,7 @@ import * as T from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import assert from 'node:assert/strict'
+import { cpSync, mkdirSync } from 'node:fs'
 
 const options={entryPoints:['cafe.js'],bundle:true,loader:{'.glb':'binary'}}
 const source=await build({...options,platform:'node',write:false,define:{BAKING:'true'}})
@@ -96,3 +97,9 @@ console.log(meshes.length,'meshes,',bytes.length/3,'lighting samples')
 await build({...options,define:{BAKING:'false'},minify:true,outfile:'cafe.bundle.js',
   banner:{js:"(()=>{const changes=["+changes.join(",")+"],baked=Uint8Array.from(atob('"+Buffer.from(bytes).toString('base64')+"'),c=>c.charCodeAt(0));"},
   footer:{js:'})();'}})
+
+// Publish only the static site. Keep the editable Blender sources outside the web root.
+mkdirSync('public', {recursive:true})
+for (const file of ['index.html','style.css','cafe.bundle.js','assets','chess-world.jpg','chess-world.mp4']) {
+  cpSync(file, 'public/'+file, {recursive:true})
+}
