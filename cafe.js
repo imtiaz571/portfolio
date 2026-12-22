@@ -464,10 +464,7 @@ function interactions(toggleAC,toggleTruck) {
     start = e.isPrimary && e.button===0 ? new THREE.Vector2(e.clientX,e.clientY) : null
   })
   canvas.addEventListener('pointermove',e=>{
-    if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>5) {
-      start=null
-      document.querySelector('.hint').classList.add('done')
-    }
+    if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>5) start=null
   })
   function pick(e) {
     const p = new THREE.Vector2(2*e.clientX/innerWidth-1,1-2*e.clientY/innerHeight)
