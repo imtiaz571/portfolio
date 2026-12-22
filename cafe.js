@@ -11,23 +11,19 @@ const camera = new THREE.OrthographicCamera(-5,5,5,-5,.1,100)
 const controls = BAKING ? null : new OrbitControls(camera,canvas)
 const reduced = BAKING ? {matches:false} : matchMedia("(prefers-reduced-motion: reduce)")
 if (!BAKING) {
-  controls.target.set(0,2.98,.45)
-  camera.position.set(9,8.34,13)
   controls.minZoom = .45
   controls.maxZoom = 8
   controls.enableDamping = !reduced.matches
   controls.dampingFactor = .12
   controls.rotateSpeed = .65
   controls.zoomSpeed = 1.15
-  controls.update()
-  controls.saveState()
 }
 
-const bulbsForBake = [], truckLights = []
-let blendLights
+const bakedParts = [], bulbsForBake = [], contacts = []
 const motions = []
 const tapActions = new Map()
 function rabbit(parts, index) {
+  const {extras} = parts
   const body = parts.Mochi[0]
   const bunny = new THREE.Group()
   bunny.position.copy(body.position)
@@ -38,6 +34,8 @@ function rabbit(parts, index) {
     if (!reduced.matches && elapsed-started >= .60) started = elapsed
   }
   scene.add(bunny)
+  const footprint={x:bunny.position.x,z:bunny.position.z,y:ground+.1*body.scale.x,r:body.scale.x}
+  contacts.push(footprint)
   for (const part of Object.values(parts).flat()) {
     tapActions.set(part,hop)
     bunny.attach(part)
@@ -52,12 +50,14 @@ function rabbit(parts, index) {
     return hinge
   })
   const eyeHeight = parts.Eye[0].scale.y
+  const sparkles = extras.filter(part=>part.userData.name.startsWith('Sparkle'))
   motions.push(t=>{
     const phase = index*2.4
     const breath = Math.sin(t*(1.72+index*.076)+phase)
     const age = t-started
     const flight = THREE.MathUtils.clamp((age-.1)/.35,0,1)
     const lift = 4*flight*(1-flight)
+    if (footprint.mesh) footprint.mesh.material.opacity=.34-.24*lift
     const squash = age<.1 ? .085*Math.sin(Math.PI*age/.1)**2 :
       age>.45 && age<.60 ? .065*Math.sin(Math.PI*(age-.45)/.15)**2 : 0
     bunny.position.y = ground + body.scale.x*.76*lift
@@ -66,6 +66,7 @@ function rabbit(parts, index) {
     bunny.rotation.y = .072*Math.sin(.83*t+phase)
     const blink = Math.pow(.5+.5*Math.cos(t*(1.26+index*.085)+phase+1),180)
     for (const eye of parts.Eye) eye.scale.y = eyeHeight*(1-.92*blink)
+    for (const sparkle of sparkles) sparkle.visible = blink<.3
     ears.forEach((ear,i)=>{
       const flick = Math.pow(.5+.5*Math.cos(1.13*t+phase-i*.23),24)
       ear.rotation.z = (i ? -1 : 1)*.29*flick + .042*breath
@@ -118,6 +119,7 @@ function tapSpring(frequency, damping, impulse, apply) {
 function straw(part) {
   const tube = part.clone()
   tube.geometry = part.geometry.clone()
+  bakedParts.push(tube)
   scene.add(tube)
   if (!BAKING) {
     const mist = document.createElement('canvas')
@@ -127,7 +129,10 @@ function straw(part) {
     ctx.filter='blur(6px)'
     ctx.strokeStyle='#fffdf0'
     ctx.lineWidth=15
-    ctx.stroke(new Path2D('M40 186 C125 110 -22 115 70 12'))
+    ctx.stroke(new Path2D('M40 186 C125 120 -22 130 62 52'))
+    ctx.filter='blur(1.5px)'
+    ctx.fillStyle='#ff8f86'
+    ctx.fill(new Path2D('M64 46C32 24 48 2 64 16C80 2 96 24 64 46'))
     const steam=new THREE.Sprite(new THREE.SpriteMaterial({
       map:new THREE.CanvasTexture(mist),transparent:true,depthWrite:false,opacity:.46
     }))
@@ -168,6 +173,7 @@ function hangingSign(parts) {
       if (!sprigs.has(part.material)) sprigs.set(part.material,[])
       sprigs.get(part.material).push(part)
     } else {
+      bakedParts.push(part)
       hinge.attach(part)
     }
   }
@@ -191,7 +197,7 @@ const texture = BAKING ? null : glowTexture()
 
 const trim = new THREE.MeshStandardMaterial({color:0x925d45})
 const clearGlass = new THREE.MeshStandardMaterial({
-  color:0xffe4c7,transparent:true,opacity:.15,depthWrite:false,roughness:.26
+  color:0xffe4c7,transparent:true,opacity:.045,depthWrite:false,roughness:.26
 })
 const tapSurface = new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false})
 
@@ -317,30 +323,35 @@ function pendants(bulbs) {
     halo.scale.setScalar(.63)
     halo.position.copy(bulb.position)
     if (BAKING) bulbsForBake.push(bulb.position)
-    scene.add(lamp,halo)
+    const light = new THREE.PointLight(0xffb65a,.29,1.2)
+    light.position.copy(bulb.position)
+    scene.add(lamp,halo,light)
     motions.push(t=>{
       const warmth = Math.sin(1.06*t+i*.72)
-      halo.material.opacity = .56+.085*warmth
+      light.intensity = .36+.018*warmth
+      halo.material.opacity = .12+.025*warmth
     })
   })
 }
 
 function headlights(lenses) {
   const lens = lenses[0].material.clone()
-  lens.emissive.set(0)
-  lens.userData.headlight = true
+  lens.emissive.set(0xffb654)
   const haze = new THREE.SpriteMaterial({
     map:texture,blending:THREE.AdditiveBlending,depthWrite:false
   })
-  lenses.forEach(part=>{
+  const lights = lenses.map(part=>{
     const lamp = new THREE.Mesh(part.geometry,lens)
     lamp.applyMatrix4(part.matrixWorld)
     const halo = new THREE.Sprite(haze)
     halo.scale.set(.84,.65,1)
     halo.position.copy(lamp.position)
     halo.position.z += .067
-    scene.add(lamp,halo)
-    if (BAKING) truckLights.push(halo.position.clone().add(new THREE.Vector3(0,0,.12)))
+    const light = new THREE.PointLight(0xffb458,0,.92)
+    light.position.copy(halo.position)
+    light.position.z += .12
+    scene.add(lamp,halo,light)
+    return light
   })
   let on = false, level = 0, last = 0
   function update(t) {
@@ -348,7 +359,8 @@ function headlights(lenses) {
     level = reduced.matches ? target : THREE.MathUtils.damp(level,target,11,t-last)
     last = t
     haze.opacity = level*.51
-    if (blendLights) blendLights(level)
+    lens.emissiveIntensity = level*1.12
+    for (const light of lights) light.intensity = level*.052
   }
   motions.push(update)
   return ()=>{
@@ -389,26 +401,26 @@ function airConditioner(center) {
   return ()=>{ running = !running }
 }
 
-const portfolio = document.querySelector('dialog')
-const rows = [...portfolio.querySelectorAll('details')]
+// Each topic is a page link such as #projects. CSS shows its text and the camera visits its spot.
+const topics = ['about','projects','contact']
+const labels = BAKING ? [] : [...document.querySelectorAll('nav a')]
+const openTopic = index=>{ location.hash = topics[index] }
+const leave = ()=>{ location.hash = '' }
 if (!BAKING) {
-  document.querySelectorAll('nav button').forEach((button,index)=>{
-    button.onclick=()=>openSign(index)
-  })
   document.querySelector('.brand').onclick=reset
-  const trailer = portfolio.querySelector('video')
-  portfolio.addEventListener('close',()=>trailer.pause())
-  trailer.closest('details').addEventListener('toggle',event=>{
-    if (!event.target.open) trailer.pause()
+  document.fonts.load('400 1em Body') // Ready before the first topic opens.
+  let used
+  for (const label of labels) label.onclick = ()=>{ used = label }
+  window.addEventListener('hashchange',()=>{
+    document.querySelector('video').pause()
+    if (!topic()) {
+      used?.focus({preventScroll:true})
+      used = undefined
+    }
+    if (!canvas.hidden) go()
   })
+  window.addEventListener('keydown',e=>{ if (e.key==='Escape' && topic()) leave() })
 }
-function openSign(index) {
-  rows.forEach((row,i)=>{ row.open = i===index })
-  portfolio.showModal()
-}
-portfolio.addEventListener('click',e=>{
-  if (e.target===portfolio && !portfolio.matches(':hover')) portfolio.close()
-})
 
 function sidewalkSign(part) {
   const board = part.clone()
@@ -422,8 +434,8 @@ function sidewalkSign(part) {
   ctx.fillStyle='#67372a'
   ctx.font='bold 128px "Trebuchet MS", sans-serif'
   ctx.textBaseline='middle'
-  rows.forEach((row,i)=>{
-    ctx.fillText(row.querySelector('summary').lastChild.textContent,355,116+i*188,635)
+  labels.forEach((label,i)=>{
+    ctx.fillText(label.textContent,355,116+i*188,635)
   })
   ctx.fillStyle='#ae7862'
   ctx.fillRect(310,46,5,516)
@@ -438,7 +450,7 @@ function sidewalkSign(part) {
   scene.add(face)
   const choose = hit=>{
     const y=face.worldToLocal(hit.point.clone()).y
-    openSign(THREE.MathUtils.clamp(Math.round(1-y/.206),0,2))
+    openTopic(THREE.MathUtils.clamp(Math.round(1-y/.206),0,2))
   }
   tapActions.set(face,choose)
   tapActions.set(board,choose)
@@ -452,20 +464,37 @@ function interactions(toggleAC,toggleTruck) {
     start = e.isPrimary && e.button===0 ? new THREE.Vector2(e.clientX,e.clientY) : null
   })
   canvas.addEventListener('pointermove',e=>{
-    if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>5) start=null
+    if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>5) {
+      start=null
+      document.querySelector('.hint').classList.add('done')
+    }
   })
-  canvas.addEventListener('click',e=>{
-    const p = new THREE.Vector2(e.clientX,e.clientY)
-    if (!start || start.distanceTo(p)>5) return
-    p.set(2*p.x/innerWidth-1,1-2*p.y/innerHeight)
+  function pick(e) {
+    const p = new THREE.Vector2(2*e.clientX/innerWidth-1,1-2*e.clientY/innerHeight)
     ray.setFromCamera(p,camera)
     const hit = ray.intersectObjects(scene.children,true).find(h=>h.object.isMesh)
-    if (!hit) return
-    tappedAction = tapActions.get(hit.object)
-    if (tappedAction) tappedAction(hit)
-    else if (truck.containsPoint(hit.point)) toggleTruck()
-    else if (hit.point.x>2 && Math.abs(hit.point.y-2.665)<.31 &&
-        Math.abs(hit.point.z+.623)<.47) toggleAC()
+    if (!hit) return topic() ? leave : undefined
+    const action = tapActions.get(hit.object)
+    if (action) return ()=>action(hit)
+    if (truck.containsPoint(hit.point)) return toggleTruck
+    if (hit.point.x>2 && Math.abs(hit.point.y-2.665)<.31 &&
+        Math.abs(hit.point.z+.623)<.47) return toggleAC
+  }
+  canvas.addEventListener('click',e=>{
+    if (!start || start.distanceTo(new THREE.Vector2(e.clientX,e.clientY))>5) return
+    tappedAction = pick(e)
+    tappedAction?.()
+  })
+  // Show a pointer over anything that reacts to a click.
+  let hover, hoverTimer
+  canvas.addEventListener('pointermove',e=>{
+    if (e.pointerType!=='mouse' || e.buttons) return
+    hover = e
+    // A pick takes several milliseconds, so limit it to ten per second.
+    hoverTimer ||= setTimeout(()=>{
+      hoverTimer = 0
+      canvas.classList.toggle('tappable',Boolean(pick(hover)))
+    },100)
   })
   canvas.addEventListener('dblclick',()=>{ if (!tappedAction) reset() })
 }
@@ -473,7 +502,7 @@ function interactions(toggleAC,toggleTruck) {
 function install(root) {
   root.updateMatrixWorld()
   const batches = new Map(), leaves = new Map(), rabbits = [], bulbs = [], lenses = []
-  const sign = []
+  const sign = [], extras = []
   let toggleAC
   root.traverse(part=>{
     if (!part.isMesh) return
@@ -487,7 +516,7 @@ function install(root) {
         .applyAxisAngle(new THREE.Vector3(1,0,0),-.214))
       label.position.add(new THREE.Vector3(1.904,.529,2.432))
       scene.add(label)
-      tapActions.set(label,()=>openSign(row))
+      tapActions.set(label,()=>openTopic(row))
       return
     }
     if (name==='Rivet') return roofClock(Math.sign(part.position.x))
@@ -497,11 +526,12 @@ function install(root) {
       part.matrixWorld.elements[13] = 5.61*(1-.69)
     }
     if (name==='Milk straw') return straw(part)
-    if (name==='Blade sign' || (name==='茶' && part.position.x<0) ||
+    if (name.startsWith('Sign ear') || name==='Blade sign' || (name==='茶' && part.position.x<0) ||
         (name==='Leaf' && part.position.x < -2 && part.position.y>3.5 && part.position.z>1.6)) {
       sign.push(part)
       return
     }
+    if (['Sparkle','Mouth','Outfit'].includes(name)) return extras.push(part)
     if (['Mochi','Ear','Pink','Paw','Eye','Nose','Cheek','Pom'].includes(name)) {
       const count = ['Mochi','Nose','Pom'].includes(name) ? 1 : 2
       const index = Math.floor(Number(suffix || 0)/count)
@@ -523,6 +553,10 @@ function install(root) {
       if (!suffix) slidingWindow(new THREE.Vector3(-.81,4.097,-1.55),Math.PI,1.39,.824,part.material)
       return
     }
+    if (name==='Planter') {
+      const {x,y,z}=part.position
+      contacts.push({x,z,y:0,r:y*1.5})
+    }
     if (name==='Pendant') return bulbs.push(part)
     if (name==='Light') {
       lenses.push(part)
@@ -537,6 +571,12 @@ function install(root) {
     if (!batches.has(part.material)) batches.set(part.material,[])
     batches.get(part.material).push(geometry)
   })
+  // Outfits vary, so match each piece to the rabbit it touches.
+  for (const parts of rabbits) parts.extras = []
+  for (const part of extras) {
+    const distance = parts=>parts.Mochi[0].position.distanceTo(part.position)
+    rabbits.reduce((a,b)=>distance(b)<distance(a) ? b : a).extras.push(part)
+  }
   rabbits.forEach(rabbit)
   hangingSign(sign)
   leaves.forEach(foliage)
@@ -544,24 +584,93 @@ function install(root) {
   interactions(toggleAC,headlights(lenses))
   for (const motion of motions) motion(0)
   for (const [material,parts] of batches) {
-    const mesh = new THREE.Mesh(refine(mergeGeometries(parts)),material)
+    const mesh = new THREE.Mesh(mergeGeometries(parts),material)
     scene.add(mesh)
   }
 
 }
 
+const views = {
+  '':       {theta:.6223,phi:1.2365,x:0,y:2.98,z:.45,zoom:1},
+  about:    {theta:.42,phi:1.14,x:0,y:5.15,z:.45,zoom:1.55},
+  projects: {theta:.3,phi:1.27,x:0,y:4.05,z:.45,zoom:1.6},
+  contact:  {theta:.2,phi:1.25,x:0,y:1.3,z:.45,zoom:1.5}
+}
+function topic() {
+  const name = location.hash.slice(1)
+  return topics.includes(name) ? name : ''
+}
+const stacked = ()=>matchMedia('(max-aspect-ratio:11/10)').matches
+// Where the café sits on screen, as a fraction of the window away from the centre.
+const shift = {sx:0,sy:0}
+function pose() {
+  const name = topic(), view = views[name]
+  if (stacked()) return {...view,zoom:name ? view.zoom*.88 : 1,sx:0,sy:name ? .29 : .086}
+  if (!name) return {...view,sx:-.116,sy:-.013}
+  // Keep the café clear of the text column in narrow windows.
+  const unit = innerHeight/(camera.top*2)
+  return {...view,zoom:Math.min(view.zoom,.095*innerWidth/unit),sx:-.2,sy:0}
+}
+function project() {
+  camera.setViewOffset(innerWidth,innerHeight,shift.sx*innerWidth,shift.sy*innerHeight,innerWidth,innerHeight)
+  camera.updateProjectionMatrix()
+}
+function aim({theta,phi,x,y,z,zoom,sx,sy}) {
+  controls.target.set(x,y,z)
+  camera.position.setFromSphericalCoords(16.34,phi,theta).add(controls.target)
+  camera.zoom = zoom
+  Object.assign(shift,{sx,sy})
+  project()
+}
+let flight
+function go(instant=reduced.matches) {
+  // Drop any spin left over from dragging.
+  const damping = controls.enableDamping
+  controls.enableDamping = false
+  controls.update()
+  controls.enableDamping = damping
+  const to = pose()
+  const {theta,phi} = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target))
+  to.theta += 2*Math.PI*Math.round((theta-to.theta)/(2*Math.PI))
+  const {x,y,z} = controls.target
+  flight = instant ? undefined : {from:{theta,phi,x,y,z,zoom:camera.zoom,...shift},to,progress:0}
+  if (instant) aim(to)
+  controls.enabled = !flight
+  invalidate()
+}
+function fly(dt) {
+  flight.progress = Math.min(1,flight.progress+dt/1.1)
+  const k = THREE.MathUtils.smootherstep(flight.progress,0,1)
+  const now = {}
+  for (const key in flight.to) now[key] = THREE.MathUtils.lerp(flight.from[key],flight.to[key],k)
+  aim(now)
+  if (flight.progress===1) {
+    flight = undefined
+    controls.enabled = true
+  }
+}
+const reset = ()=>topic() ? leave() : go()
+
+function draw() {
+  renderer.render(scene,camera)
+}
+
 function resize() {
   const ratio = innerWidth / innerHeight
-  const stacked = matchMedia('(max-aspect-ratio:11/10)').matches
-  camera.top = stacked ? Math.max(7.65,4.2/ratio) : Math.max(5.48,6.7/ratio)
+  camera.top = stacked() ? Math.max(7.65,4.2/ratio) : Math.max(5.48,6.7/ratio)
   camera.right = camera.top * ratio
   camera.left = -camera.right
   camera.bottom = -camera.top
-  camera.setViewOffset(innerWidth,innerHeight,stacked?0:-innerWidth*.116,innerHeight*(stacked?.086:-.013),innerWidth,innerHeight)
-  camera.updateProjectionMatrix()
+  const to = pose()
+  if (flight) flight.to = {...to,theta:flight.to.theta}
+  else {
+    Object.assign(shift,{sx:to.sx,sy:to.sy})
+    if (topic()) camera.zoom = to.zoom
+  }
+  project()
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   renderer.setSize(innerWidth,innerHeight,false)
-  renderer.render(scene,camera)
+  draw()
 }
 
 let frame, elapsed=0, previous=0
@@ -569,28 +678,22 @@ function invalidate() {
   if (!frame) frame=requestAnimationFrame(now=>{
     frame=0
     if (!reduced.matches) {
-      elapsed += Math.min((now-previous)/1000,.05)
+      const dt = Math.min((now-previous)/1000,.05)
+      elapsed += dt
       previous = now
       for (const motion of motions) motion(elapsed)
+      if (flight) fly(dt)
       invalidate()
     }
     controls.update()
-    renderer.render(scene,camera)
+    draw()
   })
 }
-function reset() {
-  const damping = controls.enableDamping
-  controls.enableDamping = false
-  controls.update()
-  controls.reset()
-  controls.enableDamping = damping
-  invalidate()
-}
 canvas.addEventListener('keydown',e=>{
+  if (flight) return
   const offset=camera.position.clone().sub(controls.target)
   const orbit=new THREE.Spherical().setFromVector3(offset)
   switch(e.key) {
-    case 'Enter': e.preventDefault(); openSign(); return
     case 'ArrowLeft': orbit.theta-=.12; break
     case 'ArrowRight': orbit.theta+=.12; break
     case 'ArrowUp': orbit.phi-=.12; break
@@ -607,8 +710,9 @@ canvas.addEventListener('keydown',e=>{
 })
 new GLTFLoader().parse(model.slice().buffer,'',gltf=>{
   install(gltf.scene)
-  if (BAKING) return finishBake(scene,bulbsForBake,truckLights)
+  if (BAKING) return finishBake(scene,bulbsForBake,bakedParts)
   applyLighting(scene)
+  go(true)
   resize()
   canvas.hidden=false
   document.querySelector('img').hidden=true
@@ -616,84 +720,106 @@ new GLTFLoader().parse(model.slice().buffer,'',gltf=>{
   window.addEventListener('resize',resize)
   reduced.addEventListener('change',()=>{
     controls.enableDamping = !reduced.matches
+    if (flight) go(true)
     invalidate()
   })
   invalidate()
 },console.error)
 
-
-
-
-// Split long edges on static batches so shadows can cross large flat faces.
-function refine(geometry) {
-  const p = Array.from(geometry.attributes.position.array)
-  const n = Array.from(geometry.attributes.normal.array)
-  const edges = new Map(), triangles = []
-  function length(a,b) {
-    return (p[a*3]-p[b*3])**2+(p[a*3+1]-p[b*3+1])**2+(p[a*3+2]-p[b*3+2])**2
-  }
-  function split(a,b,c) {
-    const ab=length(a,b), bc=length(b,c), ca=length(c,a)
-    const area16=4*ab*bc-(ab+bc-ca)**2
-    if (Math.max(ab,bc,ca)<.075**2 || area16<16*.00035**2) return triangles.push(a,b,c)
-    if (bc>ab && bc>=ca) [a,b,c]=[b,c,a]
-    else if (ca>ab) [a,b,c]=[c,a,b]
-    const key=Math.min(a,b)*2**26+Math.max(a,b)
-    let m=edges.get(key)
-    if (m===undefined) {
-      m=p.length/3
-      edges.set(key,m)
-      for (const values of [p,n]) for (let i=0;i<3;i++)
-        values.push((values[a*3+i]+values[b*3+i])/2)
-    }
-    split(a,m,c)
-    split(m,b,c)
-  }
-  const index=geometry.index.array
-  for (let i=0;i<index.length;i+=3) split(index[i],index[i+1],index[i+2])
-  geometry.setIndex(triangles)
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(p,3))
-  geometry.setAttribute('normal',new THREE.Float32BufferAttribute(n,3))
-  return geometry
-}
-
 function applyLighting(scene) {
-  let offset=0, next=0
-  const affected=[]
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.VSMShadowMap
+  renderer.toneMapping = THREE.AgXToneMapping
+  renderer.toneMappingExposure = 1.35
+  // Feathered contact shadows on the pavement below the van and tyres.
+  const pad=document.createElement('canvas')
+  pad.width=pad.height=128
+  const ctx=pad.getContext('2d')
+  const fade=ctx.createRadialGradient(64,64,0,64,64,64)
+  fade.addColorStop(0,'#210d18')
+  fade.addColorStop(.49,'#210d18d0')
+  fade.addColorStop(1,'#210d1800')
+  ctx.fillStyle=fade
+  ctx.fillRect(0,0,128,128)
+  const contact=new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(pad),transparent:true,depthWrite:false,toneMapped:false})
+  function shadow(x,z,w,h,y=0) {
+    const plane=new THREE.Mesh(new THREE.PlaneGeometry(w,h),contact)
+    plane.rotation.x=-Math.PI/2
+    plane.position.set(x,y+.003,z)
+    plane.raycast=()=>{}
+    scene.add(plane)
+    return plane
+  }
+  for (const spot of contacts) {
+    spot.mesh=shadow(spot.x,spot.z,spot.r*3,spot.r*2.6,spot.y)
+    spot.mesh.material=contact.clone()
+    spot.mesh.material.opacity=.34
+  }
+  shadow(-.71,1.44,2.25,3.08)
+  shadow(-.71,1.99,2.05,1.67)
+  for (const x of [-1.398,-.022]) for (const z of [1.997,.743]) shadow(x,z,.48,.65)
+
+  const sun = new THREE.DirectionalLight(0xffeee2,3.5)
+  sun.position.set(-5,10,4)
+  sun.target.position.set(0,3,0)
+  sun.castShadow = true
+  Object.assign(sun.shadow.camera,{left:-5,right:5,bottom:-5,top:5,near:1,far:24})
+  sun.shadow.camera.updateProjectionMatrix()
+  sun.shadow.mapSize.set(1024,1024)
+  sun.shadow.radius = 12
+  sun.shadow.blurSamples = 12
+  sun.shadow.normalBias = .012
+  sun.shadow.bias = -.0002
+  const rim = new THREE.DirectionalLight(0xffeae1,1.18)
+  rim.position.set(-1,6,-4)
+  const fill = new THREE.DirectionalLight(0xffe0ca,.95)
+  fill.position.set(4,3,6)
+  scene.add(sun,sun.target,rim,fill,new THREE.HemisphereLight(0xffe9cf,0xeac2af,.95))
+  const materials=new Set()
   scene.traverse(mesh=>{
     if (!mesh.isMesh || mesh.material.isMeshBasicMaterial) return
-    const {side,transparent,opacity,depthWrite}=mesh.material
-    const count=mesh.isInstancedMesh ? mesh.count : mesh.geometry.attributes.position.count
-    const colors=baked.subarray(offset,offset+3*count)
-    const start=next
-    while (next<changes.length && changes[next]<offset+colors.length) next+=4
-    if (next>start) affected.push({mesh,offset,start,end:next,base:colors.slice(),colors})
-    offset+=colors.length
-    if (mesh.isInstancedMesh) {
-      mesh.instanceColor=new THREE.InstancedBufferAttribute(colors,3,true)
-    } else {
-      // Keep animated position buffers intact, even on shared geometry.
-      const geometry=new THREE.BufferGeometry()
-      geometry.setIndex(mesh.geometry.index)
-      geometry.setAttribute('position',mesh.geometry.attributes.position)
-      geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true))
-      mesh.geometry=geometry
-    }
-    mesh.material=new THREE.MeshBasicMaterial({side,transparent,opacity,depthWrite,vertexColors:!mesh.isInstancedMesh})
+    materials.add(mesh.material)
+    mesh.castShadow = !mesh.material.transparent && mesh.material.emissiveIntensity!==3
+    mesh.receiveShadow = true
   })
-  let previous=0
-  blendLights=level=>{
-    const step=Math.round(level*255)
-    if (step===previous) return
-    previous=step
-    for (const {mesh,offset,start,end,base,colors} of affected) {
-      for (let i=start;i<end;i+=4) {
-        const j=changes[i]-offset
-        for (let c=0;c<3;c++) colors[j+c]=Math.round(base[j+c]+level*(changes[i+1+c]-base[j+c]))
-      }
-      const attribute=mesh.isInstancedMesh ? mesh.instanceColor : mesh.geometry.attributes.color
-      attribute.needsUpdate=true
-    }
+
+  for (const material of materials) {
+    material.onBeforeCompile=studioFinish
+    if (material.name==='Mulberry') material.color.multiplyScalar(.65)
+    if (material.name==='Tea ink') material.color.multiplyScalar(.72)
   }
-  if (offset!==baked.length || next!==changes.length) throw Error('Lighting data does not match scene')
+
+  // The straw and sign carry their baked colors but still cast moving shadows.
+  let offset=0
+  for (const mesh of bakedParts) {
+    const end=offset+mesh.geometry.attributes.position.count*3
+    if (end>baked.length) throw Error('Missing baked colors')
+    mesh.geometry.setAttribute('color',new THREE.BufferAttribute(baked.subarray(offset,end),3,true))
+    mesh.material=new THREE.MeshBasicMaterial({side:mesh.material.side,vertexColors:true})
+    mesh.receiveShadow=false
+    offset=end
+  }
+  if (offset!==baked.length) throw Error('Unexpected baked colors')
+}
+
+// Approximate the enclosed shop and garage, where the studio lights can't reach.
+function studioFinish(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
+    vec3 p = cameraPosition - vViewPosition * mat3(viewMatrix);
+    float inside = (1.0-smoothstep(1.36,1.46,abs(p.z))) *
+                   (1.0-smoothstep(1.84,2.0,abs(p.x)));
+    float shop = smoothstep(3.6,3.7,p.y)*(1.0-smoothstep(4.82,4.91,p.y));
+    float garage = smoothstep(.001,.13,p.y)*(1.0-smoothstep(1.98,2.32,p.y)) *
+                   (1.0-smoothstep(.94,1.45,abs(p.z)));
+    float recess = garage*(1.0-smoothstep(1.31,1.63,abs(p.x)))*.78;
+    float shade = max(inside*shop*(1.0-smoothstep(.44,1.44,p.z)),recess);
+    outgoingLight *= mix(vec3(1.),vec3(.125,.064,.027),shade);
+    outgoingLight += totalEmissiveRadiance * shade;
+    #include <opaque_fragment>
+  `).replace('#include <colorspace_fragment>', `
+    #include <colorspace_fragment>
+    vec3 rgb = gl_FragColor.rgb;
+    float luma = dot(rgb,vec3(.2126,.7152,.0722));
+    gl_FragColor.rgb = (mix(vec3(luma),rgb,1.22)-.5)*1.18+.475;
+  `)
 }
