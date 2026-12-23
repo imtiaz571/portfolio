@@ -148,6 +148,7 @@ main:has(canvas:not([hidden])) .opening {
   animation:none; opacity:0; visibility:hidden;
   transition:opacity 320ms ease,visibility 0s 320ms;
 }
+main:has(canvas:not([hidden])) .steam path {animation-play-state:paused}
 @keyframes rise {
   0%,100% {opacity:.12;transform:translateY(3px)}
   50% {opacity:.9;transform:translateY(-4px)}

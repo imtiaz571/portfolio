@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import model from './CartonCafe/CartonCafe.glb'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import model from './CartonCafe/packed.glb'
 
 const canvas = document.querySelector('canvas')
 const renderer = BAKING ? null : new THREE.WebGLRenderer({ canvas, alpha:true, antialias:true })
@@ -20,8 +21,28 @@ if (!BAKING) {
 }
 
 const bakedParts = [], bulbsForBake = [], contacts = []
-const motions = []
+const motions = [], solids = []
 const tapActions = new Map()
+// Draw rigid parts that share a material in one call.
+function fuse(group,meshes=group.children) {
+  const sets = new Map()
+  for (const mesh of meshes) {
+    if (!sets.has(mesh.material)) sets.set(mesh.material,[])
+    sets.get(mesh.material).push(mesh)
+  }
+  for (const [material,parts] of sets) {
+    if (parts.length<2) continue
+    const joined = new THREE.Mesh(mergeGeometries(parts.map(part=>{
+      part.updateMatrix()
+      const geometry = part.geometry.clone().applyMatrix4(part.matrix)
+      geometry.deleteAttribute('uv')
+      return geometry
+    })),material)
+    if (tapActions.has(parts[0])) tapActions.set(joined,tapActions.get(parts[0]))
+    group.remove(...parts)
+    group.add(joined)
+  }
+}
 function rabbit(parts, index) {
   const {extras} = parts
   const body = parts.Mochi[0]
@@ -51,6 +72,7 @@ function rabbit(parts, index) {
   })
   const eyeHeight = parts.Eye[0].scale.y
   const sparkles = extras.filter(part=>part.userData.name.startsWith('Sparkle'))
+  fuse(bunny,bunny.children.filter(o=>o.isMesh && !parts.Eye.includes(o) && !sparkles.includes(o)))
   motions.push(t=>{
     const phase = index*2.4
     const breath = Math.sin(t*(1.72+index*.076)+phase)
@@ -199,7 +221,7 @@ const trim = new THREE.MeshStandardMaterial({color:0x925d45})
 const clearGlass = new THREE.MeshStandardMaterial({
   color:0xffe4c7,transparent:true,opacity:.045,depthWrite:false,roughness:.26
 })
-const tapSurface = new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false})
+const tapSurface = new THREE.MeshBasicMaterial({visible:false})
 
 function roofClock(side) {
   const dial = new THREE.Group()
@@ -230,6 +252,7 @@ function roofClock(side) {
     if (i%3===0) mark.scale.set(1.7,1.55,1)
     dial.add(mark)
   }
+  fuse(dial)
   function hand(length,width,z,material) {
     const geometry = new THREE.BoxGeometry(width,length,.006)
     geometry.translate(0,length/2-.021,0)
@@ -279,6 +302,7 @@ function slidingWindow(position,yaw,width,height,glass,direction=1) {
       panel(frame,0,sign*(height+.02)/2,.028,width,.04,.105,trim)
     }
   }
+  fuse(frame)
   const fixed = new THREE.Group(), sash = new THREE.Group()
   frame.add(fixed,sash)
   fixed.position[axis] = distance/2
@@ -290,6 +314,7 @@ function slidingWindow(position,yaw,width,height,glass,direction=1) {
       panel(half,sign*(w-.032)/2,0,0,.032,h,.035,trim)
       panel(half,0,sign*(h-.032)/2,0,w,.032,.035,trim)
     }
+    fuse(half)
   }
   let open=false, progress=0, last=0
   function update(t) {
@@ -390,6 +415,7 @@ function airConditioner(center) {
     fin.rotation.z = i*2*Math.PI/3
     rotor.add(fin)
   }
+  fuse(rotor)
   let running = true, speed = 4.2, last = 0
   motions.push(t=>{
     const dt = t-last
@@ -469,7 +495,8 @@ function interactions(toggleAC,toggleTruck) {
   function pick(e) {
     const p = new THREE.Vector2(2*e.clientX/innerWidth-1,1-2*e.clientY/innerHeight)
     ray.setFromCamera(p,camera)
-    const hit = ray.intersectObjects(scene.children,true).find(h=>h.object.isMesh)
+    const hit = ray.intersectObjects(solids,false,ray.intersectObjects(scene.children,true))
+      .find(h=>h.object.isMesh)
     if (!hit) return topic() ? leave : undefined
     const action = tapActions.get(hit.object)
     if (action) return ()=>action(hit)
@@ -487,7 +514,7 @@ function interactions(toggleAC,toggleTruck) {
   canvas.addEventListener('pointermove',e=>{
     if (e.pointerType!=='mouse' || e.buttons) return
     hover = e
-    // A pick takes several milliseconds, so limit it to ten per second.
+    // Limit picks to ten per second.
     hoverTimer ||= setTimeout(()=>{
       hoverTimer = 0
       canvas.classList.toggle('tappable',Boolean(pick(hover)))
@@ -562,6 +589,7 @@ function install(root) {
     if (name==='Fan recess') toggleAC = airConditioner(part.position)
     // Leave clearance between the moving blades and the stationary grille.
     if (name==='Fan grille') part.matrixWorld.elements[12] += .012
+    solids.push(part)
     const geometry = part.geometry.clone().applyMatrix4(part.matrixWorld)
     geometry.deleteAttribute('uv')
     geometry.deleteAttribute('tangent')
@@ -582,6 +610,7 @@ function install(root) {
   for (const motion of motions) motion(0)
   for (const [material,parts] of batches) {
     const mesh = new THREE.Mesh(mergeGeometries(parts),material)
+    mesh.raycast = ()=>{} // Picking tests the small original parts, which is much faster.
     scene.add(mesh)
   }
 
@@ -648,7 +677,10 @@ function fly(dt) {
 }
 function reset() { topic() ? leave() : go() }
 
+let drawn = 0
 function draw() {
+  // The shadows are soft and slow, so refresh them on every other frame.
+  renderer.shadowMap.needsUpdate = reduced.matches || drawn++%2===0
   renderer.render(scene,camera)
 }
 
@@ -705,10 +737,12 @@ canvas.addEventListener('keydown',e=>{
   camera.updateProjectionMatrix()
   invalidate()
 })
-new GLTFLoader().parse(model.slice().buffer,'',gltf=>{
+new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(model.slice().buffer,'',async gltf=>{
   install(gltf.scene)
   if (BAKING) return finishBake(scene,bulbsForBake,bakedParts)
   applyLighting(scene)
+  // Let the browser build shaders in the background so the page stays responsive.
+  await renderer.compileAsync(scene,camera)
   go(true)
   resize()
   canvas.hidden=false
@@ -726,6 +760,7 @@ new GLTFLoader().parse(model.slice().buffer,'',gltf=>{
 function applyLighting(scene) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.VSMShadowMap
+  renderer.shadowMap.autoUpdate = false
   renderer.toneMapping = THREE.AgXToneMapping
   renderer.toneMappingExposure = 1.35
   // Feathered contact shadows on the pavement below the van and tyres.
@@ -791,6 +826,7 @@ function applyLighting(scene) {
   for (const mesh of bakedParts) {
     const end=offset+mesh.geometry.attributes.position.count*3
     if (end>baked.length) throw Error('Missing baked colors')
+    mesh.geometry=mesh.geometry.clone() // Identical shapes share geometry but not colors.
     mesh.geometry.setAttribute('color',new THREE.BufferAttribute(baked.subarray(offset,end),3,true))
     mesh.material=new THREE.MeshBasicMaterial({side:mesh.material.side,vertexColors:true})
     mesh.receiveShadow=false
@@ -799,8 +835,13 @@ function applyLighting(scene) {
   if (offset!==baked.length) throw Error('Unexpected baked colors')
 }
 
+// Skip the lighting maths where a bulb's glow doesn't reach. The result is identical.
+const pointLightsInReach = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /(getPointLightInfo[\s\S]*?)(RE_Direct\()/,'$1if (directLight.visible) $2')
+
 // Approximate the enclosed shop and garage, where the studio lights can't reach.
 function studioFinish(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',pointLightsInReach)
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
     vec3 p = cameraPosition - vViewPosition * mat3(viewMatrix);
     float inside = (1.0-smoothstep(1.36,1.46,abs(p.z))) *

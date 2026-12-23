@@ -4,7 +4,11 @@ import { MeshBVH } from 'three-mesh-bvh'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 
+// Compress the model. Keep the names, materials and precision that cafe.js and the bake rely on.
+execFileSync(process.execPath,['node_modules/gltfpack/cli.js','-i','CartonCafe/CartonCafe.glb','-o','CartonCafe/packed.glb',
+  ...'-kn -km -ke -vpf -vp 16 -vnf -vn 12 -cc'.split(' ')],{stdio:'inherit'})
 const options={entryPoints:['cafe.js'],bundle:true,loader:{'.glb':'binary'}}
 const source=await build({...options,platform:'node',write:false,define:{BAKING:'true'}})
 // Only the browser needs the canvas and dialog event handlers.
