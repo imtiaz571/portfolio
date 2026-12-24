@@ -78,6 +78,10 @@ h1+p { max-width:25ch; margin-top:.95em; font-size:clamp(18px,min(1.7vw,3.2vh),2
 h2 { font-size:clamp(34px,min(3.9vw,7vh),62px); line-height:1.08 }
 .about p { margin-top:1.1em; max-width:58ch; font-size:clamp(1em,min(1.25vw,2.6vh),23px) }
 .about h2+p { margin-top:1.6em }
+dl { display:grid; gap:12px; margin:2em 0 0 }
+dl div { display:grid; grid-template-columns:6.2em 1fr; align-items:baseline }
+dt { color:#a63417; font:400 19px Display,serif }
+dd { margin:0; font-weight:700; line-height:1.45 }
 
 .intro { box-sizing:border-box; min-height:58vh; padding:20vh var(--pad) 0 }
 :is(.intro,.skills) h2 { font-size:clamp(44px,min(6.4vw,12vh),96px); letter-spacing:-.03em }
@@ -171,6 +175,7 @@ tbody td:last-child { padding-right:12px; font-weight:700 }
   .stage { --u:min(6.5359lvh,11.9048vw); --x:50%; --y:41.4% }
   header { inset:2.4vh 0 auto; display:grid; place-items:center }
   nav { position:absolute; right:auto; top:calc(100svh - 2.4vh - max(6.4vh,60px) - 30px) }
+  nav:has(:focus-visible) { opacity:1!important }
   nav a { padding:0 14px }
   nav a[aria-current] { background:none; color:var(--light) }
   .hero { align-items:flex-end; justify-content:center; padding:0 20px calc(max(6.4vh,60px) + 48px); text-align:center }

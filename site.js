@@ -3,7 +3,7 @@
 const stage = window.stage = {at:0,visible:true,wake() {}}
 const $ = selector=>document.querySelector(selector)
 const root = document.documentElement
-const cafe = $('.cafe'), deck = $('.deck')
+const cafe = $('.cafe'), deck = $('.deck'), hero = $('.hero'), nav = $('nav')
 const cards = [...document.querySelectorAll('.card')]
 const sections = [...document.querySelectorAll('main>section')]
 const links = [...document.querySelectorAll('nav a')]
@@ -50,6 +50,12 @@ function tick(now) {
   const covered = tall.matches && scrollY>sheet.top+60 && scrollY+vh<sheet.bottom-50
   stage.visible = visible && !covered
   stage.wake()
+
+  // On phones the greeting and then the menu fade out before they slide over the café.
+  const fade = distance=>tall.matches ? clamp(1-scrollY/(vh*distance)) : ''
+  hero.style.opacity = fade(.08)
+  nav.style.opacity = fade(.2)
+  nav.style.pointerEvents = nav.style.opacity==='0' ? 'none' : ''
 
   // Each card settles back as the next one lands on it.
   if (stacks.matches && !calm.matches) cards.forEach((card,n)=>{
