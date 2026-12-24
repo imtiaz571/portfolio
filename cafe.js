@@ -6,18 +6,20 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import model from './CartonCafe/packed.glb'
 
 const canvas = document.querySelector('canvas')
+// site.js works out where the visitor has scrolled to.
+const stage = BAKING ? {} : window.stage ?? {at:0,visible:true}
 const renderer = BAKING ? null : new THREE.WebGLRenderer({ canvas, alpha:true, antialias:true })
 const scene = new THREE.Scene()
 const camera = new THREE.OrthographicCamera(-5,5,5,-5,.1,100)
 const controls = BAKING ? null : new OrbitControls(camera,canvas)
 const reduced = BAKING ? {matches:false} : matchMedia("(prefers-reduced-motion: reduce)")
 if (!BAKING) {
-  controls.minZoom = .45
-  controls.maxZoom = 8
+  // Wheels and vertical swipes belong to the page. Sideways drags turn the café.
+  controls.enableZoom = controls.enablePan = false
+  canvas.style.touchAction = 'pan-y'
   controls.enableDamping = !reduced.matches
   controls.dampingFactor = .12
   controls.rotateSpeed = .65
-  controls.zoomSpeed = 1.15
 }
 
 const bakedParts = [], bulbsForBake = [], contacts = []
@@ -427,26 +429,9 @@ function airConditioner(center) {
   return ()=>{ running = !running }
 }
 
-// Each topic is a page link such as #projects. CSS shows its text and the camera visits its spot.
-const topics = ['about','projects','contact']
-const labels = BAKING ? [] : [...document.querySelectorAll('nav a')]
-const openTopic = index=>{ location.hash = topics[index] }
-const leave = ()=>{ location.hash = '' }
-if (!BAKING) {
-  document.querySelector('.brand').onclick=reset
-  document.fonts.load('400 1em Body') // Ready before the first topic opens.
-  let used
-  for (const label of labels) label.onclick = ()=>{ used = label }
-  window.addEventListener('hashchange',()=>{
-    document.querySelector('video').pause()
-    if (!topic()) {
-      used?.focus({preventScroll:true})
-      used = undefined
-    }
-    if (!canvas.hidden) go()
-  })
-  window.addEventListener('keydown',e=>{ if (e.key==='Escape' && topic()) leave() })
-}
+// The signboard outside the café is a menu for the page.
+const labels = BAKING ? [] : [...document.querySelectorAll('[data-sign]')]
+const openTopic = index=>document.querySelector(labels[index].hash).scrollIntoView()
 
 function sidewalkSign(part) {
   const board = part.clone()
@@ -493,11 +478,12 @@ function interactions(toggleAC,toggleTruck) {
     if (start && Math.hypot(e.clientX-start.x,e.clientY-start.y)>5) start=null
   })
   function pick(e) {
-    const p = new THREE.Vector2(2*e.clientX/innerWidth-1,1-2*e.clientY/innerHeight)
+    const box = canvas.getBoundingClientRect()
+    const p = new THREE.Vector2(2*(e.clientX-box.left)/box.width-1,1-2*(e.clientY-box.top)/box.height)
     ray.setFromCamera(p,camera)
     const hit = ray.intersectObjects(solids,false,ray.intersectObjects(scene.children,true))
       .find(h=>h.object.isMesh)
-    if (!hit) return topic() ? leave : undefined
+    if (!hit) return
     const action = tapActions.get(hit.object)
     if (action) return ()=>action(hit)
     if (truck.containsPoint(hit.point)) return toggleTruck
@@ -616,29 +602,35 @@ function install(root) {
 
 }
 
-const views = {
-  '':       {theta:.6223,phi:1.2365,x:0,y:2.98,z:.45,zoom:1},
-  about:    {theta:.42,phi:1.14,x:0,y:5.15,z:.45,zoom:1.55},
-  projects: {theta:.3,phi:1.27,x:0,y:4.05,z:.45,zoom:1.6},
-  contact:  {theta:.2,phi:1.25,x:0,y:1.3,z:.45,zoom:1.5}
-}
-function topic() {
-  const name = location.hash.slice(1)
-  return topics.includes(name) ? name : ''
-}
+// One view per section, in page order. The café is off screen for most of Projects and Skills.
+const door = {theta:.2,phi:1.3,x:0,y:3.1,z:.45,zoom:1.04}
+const views = [
+  {theta:.6223,phi:1.2365,x:0,y:2.98,z:.45,zoom:1},
+  {theta:.3,phi:1.16,x:0,y:4.75,z:.45,zoom:1.6},
+  {theta:.78,phi:1.27,x:0,y:2.98,z:.45,zoom:1},
+  door,door
+]
 const stacked = ()=>matchMedia('(max-aspect-ratio:11/10)').matches
+let width = 1, height = 1
 // Where the café sits on screen, as a fraction of the window away from the centre.
 const shift = {sx:0,sy:0}
-function pose() {
-  const name = topic(), view = views[name]
-  if (stacked()) return {...view,zoom:name ? view.zoom*.88 : 1,sx:0,sy:name ? .29 : .086}
-  if (!name) return {...view,sx:-.116,sy:-.013}
+function framed(index) {
+  const view = views[index]
+  if (stacked()) return {...view,zoom:index===0 ? 1 : index===1 ? 1.4 : .92,sx:0,sy:index===1 ? .27 : index ? .14 : height<=700 ? .136 : .086}
+  if (!index) return {...view,sx:-.116,sy:-.013}
   // Keep the café clear of the text column in narrow windows.
-  const unit = innerHeight/(camera.top*2)
-  return {...view,zoom:Math.min(view.zoom,.095*innerWidth/unit),sx:-.2,sy:0}
+  const unit = height/(camera.top*2)
+  return {...view,zoom:Math.min(view.zoom,.095*width/unit),sx:-.2,sy:index===1 ? 0 : -.02}
+}
+function pose() {
+  const index = Math.floor(stage.at), next = Math.min(index+1,views.length-1)
+  const from = framed(index), to = framed(next)
+  const k = THREE.MathUtils.smootherstep(stage.at-index,0,1)
+  for (const key in from) from[key] = THREE.MathUtils.lerp(from[key],to[key],k)
+  return from
 }
 function project() {
-  camera.setViewOffset(innerWidth,innerHeight,shift.sx*innerWidth,shift.sy*innerHeight,innerWidth,innerHeight)
+  camera.setViewOffset(width,height,shift.sx*width,shift.sy*height,width,height)
   camera.updateProjectionMatrix()
 }
 function aim({theta,phi,x,y,z,zoom,sx,sy}) {
@@ -648,34 +640,29 @@ function aim({theta,phi,x,y,z,zoom,sx,sy}) {
   Object.assign(shift,{sx,sy})
   project()
 }
-let flight
-function go(instant=reduced.matches) {
-  // Drop any spin left over from dragging.
-  const damping = controls.enableDamping
-  controls.enableDamping = false
-  controls.update()
-  controls.enableDamping = damping
+// Follow the page until the visitor takes hold of the café, then again once they scroll on.
+let following = true, seen = 0
+function follow(dt) {
+  if (stage.at!==seen) following = true
+  seen = stage.at
+  if (!following) return
   const to = pose()
   const {theta,phi} = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target))
   to.theta += 2*Math.PI*Math.round((theta-to.theta)/(2*Math.PI))
   const {x,y,z} = controls.target
-  flight = instant ? undefined : {from:{theta,phi,x,y,z,zoom:camera.zoom,...shift},to,progress:0}
-  if (instant) aim(to)
-  controls.enabled = !flight
+  const now = {theta,phi,x,y,z,zoom:camera.zoom,...shift}
+  let gap = 0
+  for (const key in to) {
+    gap = Math.max(gap,Math.abs(to[key]-now[key]))
+    now[key] = THREE.MathUtils.damp(now[key],to[key],9,dt)
+  }
+  following = gap>.0005
+  aim(following && !reduced.matches ? now : to)
+}
+function reset() {
+  following = true
   invalidate()
 }
-function fly(dt) {
-  flight.progress = Math.min(1,flight.progress+dt/1.1)
-  const k = THREE.MathUtils.smootherstep(flight.progress,0,1)
-  const now = {}
-  for (const key in flight.to) now[key] = THREE.MathUtils.lerp(flight.from[key],flight.to[key],k)
-  aim(now)
-  if (flight.progress===1) {
-    flight = undefined
-    controls.enabled = true
-  }
-}
-function reset() { topic() ? leave() : go() }
 
 let drawn = 0
 function draw() {
@@ -685,41 +672,38 @@ function draw() {
 }
 
 function resize() {
-  const ratio = innerWidth / innerHeight
+  // Phones resize the window as their toolbars slide away. The stage keeps its size.
+  const box = canvas.parentElement
+  if (width===box.clientWidth && height===box.clientHeight) return
+  width = box.clientWidth
+  height = box.clientHeight
+  const ratio = width/height
   camera.top = stacked() ? Math.max(7.65,4.2/ratio) : Math.max(5.48,6.7/ratio)
   camera.right = camera.top * ratio
   camera.left = -camera.right
   camera.bottom = -camera.top
-  const to = pose()
-  if (flight) flight.to = {...to,theta:flight.to.theta}
-  else {
-    Object.assign(shift,{sx:to.sx,sy:to.sy})
-    if (topic()) camera.zoom = to.zoom
-  }
-  project()
+  aim(pose())
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
-  renderer.setSize(innerWidth,innerHeight,false)
+  renderer.setSize(width,height,false)
   draw()
 }
 
 let frame, elapsed=0, previous=0
 function invalidate() {
-  if (!frame) frame=requestAnimationFrame(now=>{
+  if (frame || !stage.visible) return
+  frame=requestAnimationFrame(now=>{
     frame=0
-    if (!reduced.matches) {
-      const dt = Math.min((now-previous)/1000,.05)
-      elapsed += dt
-      previous = now
-      for (const motion of motions) motion(elapsed)
-      if (flight) fly(dt)
-      invalidate()
-    }
+    const dt = Math.min((now-previous)/1000,.05)
+    previous = now
+    if (!reduced.matches) elapsed += dt
+    for (const motion of motions) motion(elapsed)
+    follow(dt)
     controls.update()
     draw()
+    if (!reduced.matches) invalidate()
   })
 }
 canvas.addEventListener('keydown',e=>{
-  if (flight) return
   const offset=camera.position.clone().sub(controls.target)
   const orbit=new THREE.Spherical().setFromVector3(offset)
   switch(e.key) {
@@ -727,12 +711,13 @@ canvas.addEventListener('keydown',e=>{
     case 'ArrowRight': orbit.theta+=.12; break
     case 'ArrowUp': orbit.phi-=.12; break
     case 'ArrowDown': orbit.phi+=.12; break
-    case '+': case '=': camera.zoom=Math.min(controls.maxZoom,camera.zoom*1.15); break
-    case '-': camera.zoom=Math.max(controls.minZoom,camera.zoom/1.15); break
+    case '+': case '=': camera.zoom=Math.min(8,camera.zoom*1.15); break
+    case '-': camera.zoom=Math.max(.45,camera.zoom/1.15); break
     case 'Home': case '0': reset(); return
     default: return
   }
   e.preventDefault()
+  following = false
   camera.position.copy(controls.target).add(offset.setFromSpherical(orbit.makeSafe()))
   camera.updateProjectionMatrix()
   invalidate()
@@ -743,16 +728,17 @@ new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(model.slice().buffer,''
   applyLighting(scene)
   // Let the browser build shaders in the background so the page stays responsive.
   await renderer.compileAsync(scene,camera)
-  go(true)
   resize()
   canvas.hidden=false
-  document.querySelector('img').hidden=true
+  document.querySelector('.cafe img').hidden=true
+  controls.addEventListener('start',()=>{ following=false })
   controls.addEventListener('change',invalidate)
   window.addEventListener('resize',resize)
+  stage.wake = invalidate
+  stage.reset = reset
   reduced.addEventListener('change',()=>{
     controls.enableDamping = !reduced.matches
-    if (flight) go(true)
-    invalidate()
+    reset()
   })
   invalidate()
 },console.error)

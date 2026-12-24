@@ -87,6 +87,6 @@ await build({...options,define:{BAKING:'false'},minify:true,outfile:'cafe.bundle
 
 // Publish only the static site. Keep the editable Blender sources outside the web root.
 mkdirSync('public', {recursive:true})
-for (const file of ['index.html','style.css','cafe.bundle.js','assets','chess-world.jpg','chess-world.mp4']) {
+for (const file of ['index.html','style.css','site.js','cafe.bundle.js','assets','chess-world.jpg','chess-world.mp4']) {
   cpSync(file, 'public/'+file, {recursive:true})
 }
